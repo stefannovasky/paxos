@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { createServer, Server } from "node:http";
+import { createServer, IncomingMessage, Server, ServerResponse } from "node:http";
 import { test } from "node:test";
 import { Acceptor, Proposer } from "./consensus";
 import { createApi } from "./http-api";
@@ -8,22 +8,22 @@ import { HttpPeer } from "./http-peer";
 import { acceptPath, preparePath } from "./protocol";
 
 async function withServer(server: Server, run: (baseUrl: string) => Promise<void>): Promise<void> {
-  server.listen(0, "127.0.0.1");
+  server.listen(0, "0.0.0.0");
   await once(server, "listening");
   try {
     const address = server.address();
     assert.ok(address && typeof address !== "string");
     await run(`http://127.0.0.1:${address.port}`);
   } finally {
-    await new Promise<void>((resolve, reject): void => {
-      server.close((error): void => error ? reject(error) : resolve());
+    await new Promise<void>((resolve: () => void, reject: (reason: Error) => void): void => {
+      server.close((error?: Error): void => error ? reject(error) : resolve());
     });
   }
 }
 
 test("API rejects invalid input and reports missing quorum", async (): Promise<void> => {
   const api = createApi(new Proposer(1, []), new Acceptor());
-  await withServer(createServer(api), async (url): Promise<void> => {
+  await withServer(createServer(api), async (url: string): Promise<void> => {
     const post = (path: string, body: unknown): Promise<Response> => fetch(url + path, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -64,11 +64,11 @@ test("client discards malformed or inconsistent success responses", async (): Pr
 });
 
 test("HTTP peers bound waiting for a response body", { timeout: 2_000 }, async (): Promise<void> => {
-  const server = createServer((_request, response): void => {
+  const server = createServer((_request: IncomingMessage, response: ServerResponse): void => {
     response.writeHead(200, { "Content-Type": "application/json" });
     response.write('{"accepted":');
   });
-  await withServer(server, async (url): Promise<void> => {
+  await withServer(server, async (url: string): Promise<void> => {
     const peer = new HttpPeer(url, 100, fetch);
     assert.equal(await peer.prepare({ round: 1, proposer: 1 }), null);
   });

@@ -38,11 +38,11 @@ export class Acceptor {
   }
 }
 
-async function collect<Reply>(
+async function collectSuccessfulPeerReplies<Reply>(
   peers: readonly Peer[],
   send: (peer: Peer) => Promise<Reply | null>
 ): Promise<Reply[]> {
-  const replies = await Promise.allSettled(peers.map(async (peer): Promise<Reply | null> => send(peer)));
+  const replies = await Promise.allSettled(peers.map(async (peer: Peer): Promise<Reply | null> => send(peer)));
   const successful: Reply[] = [];
   for (const reply of replies) {
     if (reply.status === "fulfilled" && reply.value !== null) successful.push(reply.value);
@@ -60,7 +60,7 @@ export class Proposer {
 
   public async propose(requestedValue: Value): Promise<Outcome> {
     const ballot: Ballot = Object.freeze({ round: ++this.round, proposer: this.id });
-    const promises = await collect(this.peers, (peer): Promise<PromiseReply | null> => peer.prepare(ballot));
+    const promises = await collectSuccessfulPeerReplies(this.peers, (peer: Peer): Promise<PromiseReply | null> => peer.prepare(ballot));
     if (promises.length < this.majority) return { status: "no-quorum", phase: "prepare" };
 
     let highest: Proposal | null = null;
@@ -69,7 +69,7 @@ export class Proposer {
     }
 
     const proposal: Proposal = Object.freeze({ ballot, value: highest?.value ?? requestedValue });
-    const accepts = await collect(this.peers, (peer): Promise<Proposal | null> => peer.accept(proposal));
+    const accepts = await collectSuccessfulPeerReplies(this.peers, (peer: Peer): Promise<Proposal | null> => peer.accept(proposal));
     if (accepts.length < this.majority) return { status: "no-quorum", phase: "accept" };
 
     return { status: "chosen", value: proposal.value };

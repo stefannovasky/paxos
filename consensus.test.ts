@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Acceptor, Ballot, Peer, Proposal, PromiseReply, Proposer } from "./consensus";
 
-function localPeer(acceptor = new Acceptor()): Peer {
+function localPeer(acceptor: Acceptor = new Acceptor()): Peer {
   return {
-    prepare: async (ballot): Promise<PromiseReply | null> => acceptor.prepare(ballot),
-    accept: async (proposal): Promise<Proposal | null> => acceptor.accept(proposal),
+    prepare: async (ballot: Ballot): Promise<PromiseReply | null> => acceptor.prepare(ballot),
+    accept: async (proposal: Proposal): Promise<Proposal | null> => acceptor.accept(proposal),
   };
 }
 
@@ -68,9 +68,9 @@ test("acceptor rejects a conflicting value at the same ballot and rejects stale 
 
 test("overlapping proposals keep independent ballots and cannot choose different values", async (): Promise<void> => {
   const observed: Ballot[] = [];
-  const peers = [localPeer(), localPeer(), localPeer()].map((peer): Peer => ({
+  const peers = [localPeer(), localPeer(), localPeer()].map((peer: Peer): Peer => ({
     ...peer,
-    accept: (proposal): Promise<Proposal | null> => {
+    accept: (proposal: Proposal): Promise<Proposal | null> => {
       observed.push(proposal.ballot);
       return peer.accept(proposal);
     },
@@ -94,4 +94,33 @@ test("overlapping proposals keep independent ballots and cannot choose different
   ]);
   assert.ok(observed.every(Object.isFrozen));
   assert.deepEqual(await second.propose("new"), { status: "chosen", value: "third" });
+});
+
+test("overlapping successful proposals agree across intersecting quorums", { timeout: 2_000 }, async (): Promise<void> => {
+  const firstOnly = localPeer();
+  const shared = localPeer();
+  const secondOnly = localPeer();
+  let signalAccepted!: () => void;
+  let releaseReply!: () => void;
+  const accepted = new Promise<void>((resolve: () => void): void => { signalAccepted = resolve; });
+  const replyGate = new Promise<void>((resolve: () => void): void => { releaseReply = resolve; });
+  const first = new Proposer(1, [firstOnly, {
+    ...shared,
+    accept: async (proposal: Proposal): Promise<Proposal | null> => {
+      const reply = await shared.accept(proposal);
+      signalAccepted();
+      await replyGate;
+      return reply;
+    },
+  }, rejectedPeer]);
+  const second = new Proposer(2, [rejectedPeer, shared, secondOnly]);
+
+  const pendingFirst = first.propose("alpha");
+  try {
+    await accepted;
+    assert.deepEqual(await second.propose("beta"), { status: "chosen", value: "alpha" });
+  } finally {
+    releaseReply();
+  }
+  assert.deepEqual(await pendingFirst, { status: "chosen", value: "alpha" });
 });
